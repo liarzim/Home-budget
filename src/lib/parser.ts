@@ -69,8 +69,8 @@ async function parseExcelFile(file: File, fileType: 'xlsx' | 'xls'): Promise<Par
   const workbook = XLSX.read(arrayBuffer, {
     type: 'array',
     cellDates: true,
-    cellNF: false,
-    cellText: false,
+    cellNF: true,
+    cellText: true,
   });
 
   if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
@@ -81,18 +81,35 @@ async function parseExcelFile(file: File, fileType: 'xlsx' | 'xls'): Promise<Par
 
   for (const sheetName of workbook.SheetNames) {
     const worksheet = workbook.Sheets[sheetName];
-    // Convert worksheet to 2D array matrix
-    const rawGrid: any[][] = XLSX.utils.sheet_to_json(worksheet, {
+    // Convert worksheet to 2D array matrix (keep blankrows: true so raw & formatted grids stay aligned)
+    const fullRawGrid: any[][] = XLSX.utils.sheet_to_json(worksheet, {
       header: 1,
       raw: true,
       defval: '',
-      blankrows: false,
+      blankrows: true,
     });
+    const fullFormattedGrid: string[][] = XLSX.utils.sheet_to_json(worksheet, {
+      header: 1,
+      raw: false,
+      defval: '',
+      blankrows: true,
+    });
+
+    const rawGrid: any[][] = [];
+    const formattedGrid: string[][] = [];
+    for (let r = 0; r < fullRawGrid.length; r++) {
+      const rowArr = fullRawGrid[r];
+      const hasValues = Array.isArray(rowArr) && rowArr.some((val) => val !== '' && val !== null && val !== undefined);
+      if (hasValues) {
+        rawGrid.push(rowArr);
+        formattedGrid.push((fullFormattedGrid[r] || []).map((v) => String(v ?? '')));
+      }
+    }
 
     if (rawGrid.length > 0) {
       // Auto-detect header row (skips initial empty or title rows)
       const detectedHeaderIndex = detectHeaderRowIndex(rawGrid);
-      const sheet = buildSheetFromGrid(sheetName, rawGrid, detectedHeaderIndex);
+      const sheet = buildSheetFromGrid(sheetName, rawGrid, detectedHeaderIndex, formattedGrid);
       sheets.push(sheet);
     }
   }
@@ -116,7 +133,8 @@ async function parseExcelFile(file: File, fileType: 'xlsx' | 'xls'): Promise<Par
 export function buildSheetFromGrid(
   sheetName: string,
   rawGrid: any[][],
-  headerRowIndex: number = 0
+  headerRowIndex: number = 0,
+  formattedGrid?: string[][]
 ): ParsedSheet {
   if (!rawGrid || rawGrid.length <= headerRowIndex) {
     return {
@@ -125,6 +143,8 @@ export function buildSheetFromGrid(
       rows: [],
       rawGrid: rawGrid || [],
       headerRowIndex,
+      formattedRows: [],
+      formattedGrid,
     };
   }
 
@@ -145,18 +165,25 @@ export function buildSheetFromGrid(
   });
 
   const dataGrid = rawGrid.slice(headerRowIndex + 1);
+  const formattedDataGrid = formattedGrid ? formattedGrid.slice(headerRowIndex + 1) : undefined;
   const rows: Record<string, any>[] = [];
+  const formattedRows: Record<string, string>[] = [];
 
-  for (const rowArr of dataGrid) {
+  for (let rIdx = 0; rIdx < dataGrid.length; rIdx++) {
+    const rowArr = dataGrid[rIdx];
     // Skip empty lines
     const hasValues = rowArr.some((val) => val !== '' && val !== null && val !== undefined);
     if (!hasValues) continue;
 
     const rowObj: Record<string, any> = {};
+    const fmtRowObj: Record<string, string> = {};
+    const fmtArr = formattedDataGrid?.[rIdx];
     headers.forEach((header, colIndex) => {
       rowObj[header] = rowArr[colIndex] ?? '';
+      fmtRowObj[header] = fmtArr ? String(fmtArr[colIndex] ?? '') : String(rowArr[colIndex] ?? '');
     });
     rows.push(rowObj);
+    formattedRows.push(fmtRowObj);
   }
 
   return {
@@ -165,6 +192,8 @@ export function buildSheetFromGrid(
     rows,
     rawGrid,
     headerRowIndex,
+    formattedRows,
+    formattedGrid,
   };
 }
 
@@ -219,6 +248,7 @@ export function suggestInitialMapping(headers: string[]): ColumnMapping {
   const mapping: ColumnMapping = {
     dateColumn: '',
     billingDateColumn: '',
+    defaultBillingDate: '',
     payeeColumn: '',
     amountMode: 'single',
     amountColumn: '',
@@ -410,12 +440,12 @@ export function parseAmountValue(raw: any): number | null {
     return null;
   }
 
-  // Handle accounting negative parentheses e.g. (1,234.50) -> -1234.50
-  const isParenNegative = /^\(.*\)$/.test(str);
+  // Handle accounting negative parentheses e.g. (1,234.50) or ($ 1,234.50) -> -1234.50
+  const isParenNegative = /\(.*\)/.test(str);
   str = str.replace(/[()]/g, '');
 
-  // Remove currencies, spaces, and commas
-  str = str.replace(/[₪$€£,A-Za-z\u0590-\u05FF\s]/g, '');
+  // Remove currencies, letters, directional marks, spaces, and commas (keep digits, dot, minus, plus)
+  str = str.replace(/[^\d.+-]/g, '');
 
   let val = parseFloat(str);
   if (isNaN(val)) return null;
@@ -428,16 +458,39 @@ export function parseAmountValue(raw: any): number | null {
 }
 
 /**
+ * Detects an embedded currency symbol or ISO code from a cell value/text, returning null if none found.
+ */
+export function detectCurrencyFromValue(raw: any): string | null {
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'number') return null;
+  const str = String(raw).trim().toUpperCase();
+  if (!str) return null;
+
+  // Check explicit ISO 3-letter currency codes first (handles PLN, CHF, CAD, AUD, USD, EUR, etc.)
+  const isoMatch = str.match(
+    /(?:^|[^A-Z])(USD|EUR|GBP|ILS|NIS|PLN|CHF|JPY|CAD|AUD|NZD|HKD|SGD|SEK|NOK|DKK|CZK|HUF|RON|BGN|TRY|THB|INR|AED|ZAR|MXN|BRL|KRW|CNY)(?:$|[^A-Z])/
+  );
+  if (isoMatch) {
+    return isoMatch[1] === 'NIS' ? 'ILS' : isoMatch[1];
+  }
+
+  if (str.includes('₪') || str.includes('ש"ח') || str.includes('שח') || str.includes('שקל')) return 'ILS';
+  if (str.includes('$') || str.includes('דולר')) return 'USD';
+  if (str.includes('€') || str.includes('אירו') || str.includes('יורו')) return 'EUR';
+  if (str.includes('£') || str.includes('ליש"ט')) return 'GBP';
+  if (str.includes('ZŁ') || str.includes('זלוטי')) return 'PLN';
+  if (str.includes('¥')) return 'JPY';
+  if (str.includes('₺')) return 'TRY';
+  if (str.includes('฿')) return 'THB';
+  if (str.includes('₹')) return 'INR';
+
+  return null;
+}
+
+/**
  * Detects currency symbol / code from string
  */
 export function extractCurrency(raw: any, fallback: string = 'ILS'): string {
-  if (!raw) return fallback;
-  const str = String(raw).trim().toUpperCase();
-  if (str.includes('$') || str.includes('USD') || str.includes('דולר')) return 'USD';
-  if (str.includes('€') || str.includes('EUR') || str.includes('אירו') || str.includes('יורו')) return 'EUR';
-  if (str.includes('£') || str.includes('GBP') || str.includes('ליש"ט')) return 'GBP';
-  if (str.includes('₪') || str.includes('ILS') || str.includes('NIS') || str.includes('ש"ח') || str.includes('שקל')) return 'ILS';
-  return fallback;
+  return detectCurrencyFromValue(raw) || fallback;
 }
 
 /**
@@ -447,19 +500,23 @@ export function transformRowsWithMapping(
   rows: Record<string, any>[],
   mapping: ColumnMapping,
   businessMappings: BusinessMapping[],
-  categories: Category[]
+  categories: Category[],
+  formattedRows?: Record<string, string>[]
 ): TransformedImportRow[] {
   return rows.map((row, index) => {
+    const formattedRow = formattedRows?.[index];
+
     // 1. Dates (Transaction Date & Billing Date)
     const rawTxDate = mapping.dateColumn ? row[mapping.dateColumn] : null;
     const rawBillingDate = mapping.billingDateColumn ? row[mapping.billingDateColumn] : null;
     
     const parsedTxDate = parseDateValue(rawTxDate);
     const parsedBillingDate = rawBillingDate ? parseDateValue(rawBillingDate) : null;
+    const fallbackBillingDate = mapping.defaultBillingDate ? parseDateValue(mapping.defaultBillingDate) : null;
     
     // Effective primary date
-    const finalTxDate = parsedTxDate || parsedBillingDate || new Date().toISOString().split('T')[0];
-    const finalBillingDate = parsedBillingDate || parsedTxDate || null;
+    const finalTxDate = parsedTxDate || parsedBillingDate || fallbackBillingDate || new Date().toISOString().split('T')[0];
+    const finalBillingDate = parsedBillingDate || fallbackBillingDate || parsedTxDate || null;
 
     // 2. Payee / Merchant Name
     const rawPayee = mapping.payeeColumn ? row[mapping.payeeColumn] : '';
@@ -513,19 +570,30 @@ export function transformRowsWithMapping(
     let originalAmount: number | null = null;
     let originalCurrency: string | null = null;
 
-    if (mapping.originalAmountColumn && row[mapping.originalAmountColumn]) {
+    if (mapping.originalAmountColumn && row[mapping.originalAmountColumn] !== '' && row[mapping.originalAmountColumn] !== undefined && row[mapping.originalAmountColumn] !== null) {
       originalAmount = parseAmountValue(row[mapping.originalAmountColumn]);
     }
 
-    if (mapping.originalCurrencyColumn && row[mapping.originalCurrencyColumn]) {
-      originalCurrency = extractCurrency(row[mapping.originalCurrencyColumn], mapping.defaultOriginalCurrency || 'ILS');
-    } else if (mapping.originalAmountColumn && row[mapping.originalAmountColumn]) {
-      originalCurrency = extractCurrency(row[mapping.originalAmountColumn], mapping.defaultOriginalCurrency || 'ILS');
-    } else {
-      originalCurrency = mapping.defaultOriginalCurrency || 'ILS';
-    }
+    const detectedCurrency =
+      (mapping.originalCurrencyColumn
+        ? detectCurrencyFromValue(formattedRow?.[mapping.originalCurrencyColumn] ?? row[mapping.originalCurrencyColumn])
+        : null) ||
+      (mapping.originalAmountColumn
+        ? detectCurrencyFromValue(formattedRow?.[mapping.originalAmountColumn] ?? row[mapping.originalAmountColumn])
+        : null) ||
+      (mapping.amountColumn
+        ? detectCurrencyFromValue(formattedRow?.[mapping.amountColumn] ?? row[mapping.amountColumn])
+        : null) ||
+      (mapping.debitColumn
+        ? detectCurrencyFromValue(formattedRow?.[mapping.debitColumn] ?? row[mapping.debitColumn])
+        : null) ||
+      (mapping.creditColumn
+        ? detectCurrencyFromValue(formattedRow?.[mapping.creditColumn] ?? row[mapping.creditColumn])
+        : null);
 
-    if (!parsedTxDate && !parsedBillingDate) {
+    originalCurrency = detectedCurrency || mapping.defaultOriginalCurrency || 'ILS';
+
+    if (!parsedTxDate && !parsedBillingDate && !fallbackBillingDate) {
       isValid = false;
       validationError = validationError ? `${validationError}, Invalid date` : 'Invalid date format';
     }

@@ -20,6 +20,7 @@ import {
   Edit2,
 } from 'lucide-react';
 import { ParsedSheet, ColumnMapping, AmountMappingMode } from '../../lib/types';
+import { detectCurrencyFromValue } from '../../lib/parser';
 
 interface ColumnMappingStepProps {
   sheet: ParsedSheet;
@@ -36,6 +37,42 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
   const [isCustomCard, setIsCustomCard] = useState(false);
   const headers = sheet.headers;
   const sampleRow = sheet.rows[0] || {};
+  const sampleFormattedRow = sheet.formattedRows?.[0] || {};
+  const getSampleDisplay = (col: string) =>
+    sampleFormattedRow[col] !== undefined && sampleFormattedRow[col] !== ''
+      ? sampleFormattedRow[col]
+      : sampleRow[col];
+
+  const embeddedCurrencies = useMemo(() => {
+    if (mapping.originalCurrencyColumn) return [];
+    const colsToCheck = [
+      mapping.originalAmountColumn,
+      mapping.amountColumn,
+      mapping.debitColumn,
+      mapping.creditColumn,
+    ].filter((c): c is string => Boolean(c));
+    if (colsToCheck.length === 0) return [];
+
+    const found = new Set<string>();
+    const maxScan = Math.min(sheet.rows.length, 100);
+    for (let i = 0; i < maxScan; i++) {
+      const r = sheet.rows[i];
+      const fr = sheet.formattedRows?.[i];
+      for (const col of colsToCheck) {
+        const cur = detectCurrencyFromValue(fr?.[col] ?? r?.[col]);
+        if (cur) found.add(cur);
+      }
+    }
+    return Array.from(found);
+  }, [
+    sheet.rows,
+    sheet.formattedRows,
+    mapping.originalCurrencyColumn,
+    mapping.originalAmountColumn,
+    mapping.amountColumn,
+    mapping.debitColumn,
+    mapping.creditColumn,
+  ]);
 
   // Deduplicated list of distinct credit cards from the credit card table & transactions
   const distinctCards = useMemo(() => {
@@ -89,7 +126,7 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
   };
 
   const isFormValid =
-    Boolean(mapping.dateColumn || mapping.billingDateColumn) &&
+    Boolean(mapping.dateColumn || mapping.billingDateColumn || mapping.defaultBillingDate) &&
     Boolean(mapping.payeeColumn) &&
     (mapping.amountMode === 'single'
       ? Boolean(mapping.amountColumn)
@@ -331,9 +368,33 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
               ))}
             </select>
 
-            {mapping.billingDateColumn && (
+            {mapping.billingDateColumn ? (
               <div style={styles.samplePreview}>
                 ערך לדוגמה: <strong>{String(sampleRow[mapping.billingDateColumn] ?? '(ריק)')}</strong>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                  אין עמודת תאריך חיוב בקובץ? בחר תאריך מלוח שנה (אופציונלי):
+                </div>
+                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                  <input
+                    type="date"
+                    style={{ ...styles.fieldSelect, flex: 1 }}
+                    value={mapping.defaultBillingDate || ''}
+                    onChange={(e) => handleFieldChange('defaultBillingDate', e.target.value)}
+                  />
+                  {mapping.defaultBillingDate && (
+                    <button
+                      type="button"
+                      style={styles.clearBulkBtn}
+                      onClick={() => handleFieldChange('defaultBillingDate', '')}
+                      title="נקה תאריך חיוב"
+                    >
+                      נקה
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -368,7 +429,7 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
 
               {mapping.amountColumn && (
                 <div style={styles.samplePreview}>
-                  ערך לדוגמה: <strong>{String(sampleRow[mapping.amountColumn] ?? '(ריק)')}</strong>
+                  ערך לדוגמה: <strong>{String(getSampleDisplay(mapping.amountColumn) ?? '(ריק)')}</strong>
                 </div>
               )}
             </div>
@@ -455,7 +516,7 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
 
             {mapping.originalAmountColumn && (
               <div style={styles.samplePreview}>
-                ערך לדוגמה: <strong>{String(sampleRow[mapping.originalAmountColumn] ?? '(ריק)')}</strong>
+                ערך לדוגמה: <strong>{String(getSampleDisplay(mapping.originalAmountColumn) ?? '(ריק)')}</strong>
               </div>
             )}
           </div>
@@ -468,7 +529,7 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
               </div>
               <div style={{ flex: 1 }}>
                 <div style={styles.fieldLabel}>6. מטבע עסקה מקורי (Original Currency)</div>
-                <div style={styles.fieldHelper}>עמודת מטבע (USD, EUR, ILS...) או ברירת מחדל</div>
+                <div style={styles.fieldHelper}>עמודת מטבע (USD, EUR, ILS...), חילוץ אוטומטי מתאי הסכום, או ברירת מחדל</div>
               </div>
             </div>
 
@@ -499,11 +560,15 @@ export const ColumnMappingStep: React.FC<ColumnMappingStepProps> = ({
               </select>
             </div>
 
-            {mapping.originalCurrencyColumn && (
+            {mapping.originalCurrencyColumn ? (
               <div style={styles.samplePreview}>
                 ערך לדוגמה: <strong>{String(sampleRow[mapping.originalCurrencyColumn] ?? '(ריק)')}</strong>
               </div>
-            )}
+            ) : embeddedCurrencies.length > 0 ? (
+              <div style={{ ...styles.samplePreview, color: '#0369A1', borderColor: 'rgba(6, 182, 212, 0.3)', backgroundColor: 'rgba(6, 182, 212, 0.08)' }}>
+                זוהה מטבע מוטמע בתאי הסכום (<strong>{embeddedCurrencies.join(', ')}</strong>) — יחולץ אוטומטית
+              </div>
+            ) : null}
           </div>
 
           {/* 7. Card Name / Payment Method (עמודת שם כרטיס) */}

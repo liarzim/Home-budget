@@ -209,6 +209,8 @@ export interface ParsedSheet {
   rows: Record<string, any>[];
   rawGrid: any[][];
   headerRowIndex: number;
+  formattedRows?: Record<string, string>[];
+  formattedGrid?: string[][];
 }
 
 export interface ParsedFile {
@@ -225,6 +227,7 @@ export interface ColumnMapping {
   // 1. Dates (2 sets)
   dateColumn: string; // Transaction Date (תאריך עסקה)
   billingDateColumn?: string; // Billing Date / Expense Month (תאריך חיוב / הצגה)
+  defaultBillingDate?: string; // Manual calendar Billing Date when no column exists (YYYY-MM-DD)
   dateFormat?: string;
 
   // 2. Payee / Merchant

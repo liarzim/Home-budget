@@ -95,7 +95,12 @@ export const ImportWizard: React.FC = () => {
   // Header Row Index Changed
   const handleHeaderRowChanged = (newHeaderIndex: number) => {
     if (!parsedFile || !activeSheet) return;
-    const updatedSheet = buildSheetFromGrid(activeSheet.name, activeSheet.rawGrid, newHeaderIndex);
+    const updatedSheet = buildSheetFromGrid(
+      activeSheet.name,
+      activeSheet.rawGrid,
+      newHeaderIndex,
+      activeSheet.formattedGrid
+    );
     const updatedSheets = parsedFile.sheets.map((s) =>
       s.name === activeSheet.name ? updatedSheet : s
     );
@@ -115,7 +120,8 @@ export const ImportWizard: React.FC = () => {
       activeSheet.rows,
       columnMapping,
       effectiveMappings,
-      categories
+      categories,
+      activeSheet.formattedRows
     );
     setTransformedRows(rows);
     setCurrentStep(3);
