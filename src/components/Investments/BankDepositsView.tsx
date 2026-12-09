@@ -87,6 +87,19 @@ export const BankDepositsView: React.FC<BankDepositsViewProps> = ({
       const currentValueGross = principal + accruedInterestGross;
       const currentValueNet = principal + accruedInterestNet;
 
+      // Expected value at maturity (if maturity_date and deposit_start_date are valid)
+      const maturityDate = dep.maturity_date ? new Date(dep.maturity_date) : null;
+      let expectedMaturityGross: number | null = null;
+      let expectedMaturityNet: number | null = null;
+      if (startDate && !isNaN(startDate.getTime()) && maturityDate && !isNaN(maturityDate.getTime())) {
+        maturityDate.setHours(0, 0, 0, 0);
+        const totalDays = Math.max(0, Math.floor((maturityDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
+        const expectedInterestGross = principal * (rate / 100) * (totalDays / 365);
+        const expectedInterestNet = Math.max(0, expectedInterestGross * 0.85);
+        expectedMaturityGross = principal + expectedInterestGross;
+        expectedMaturityNet = principal + expectedInterestNet;
+      }
+
       // Exit / Maturity status
       let daysToNextExit: number | null = null;
       let exitBadge = { label: 'ללא תחנה מוגדרת', color: '#64748B', bg: '#F1F5F9' };
@@ -124,6 +137,8 @@ export const BankDepositsView: React.FC<BankDepositsViewProps> = ({
         accruedInterestNet,
         currentValueGross,
         currentValueNet,
+        expectedMaturityGross,
+        expectedMaturityNet,
         daysToNextExit,
         exitBadge,
       };
@@ -515,11 +530,28 @@ export const BankDepositsView: React.FC<BankDepositsViewProps> = ({
                 </div>
 
                 <div>
-                  <span style={{ color: '#64748B', display: 'block' }}>{isHe ? 'שווי נטו לפדיון:' : 'Net Value:'}</span>
+                  <span style={{ color: '#64748B', display: 'block' }}>{isHe ? 'שווי נוכחי נטו:' : 'Current Net Value:'}</span>
                   <strong style={{ color: '#B45309' }}>
                     ₪{dep.currentValueNet.toLocaleString('he-IL', { maximumFractionDigits: 0 })}
                   </strong>
                 </div>
+
+                {dep.expectedMaturityGross !== null && dep.expectedMaturityNet !== null && (
+                  <>
+                    <div>
+                      <span style={{ color: '#64748B', display: 'block' }}>{isHe ? 'שווי לפירעון (ברוטו):' : 'Maturity Value (Gross):'}</span>
+                      <strong style={{ color: '#0F172A' }}>
+                        ₪{dep.expectedMaturityGross.toLocaleString('he-IL', { maximumFractionDigits: 0 })}
+                      </strong>
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748B', display: 'block' }}>{isHe ? 'שווי צפוי לפירעון (נטו):' : 'Expected Maturity (Net):'}</span>
+                      <strong style={{ color: '#059669' }}>
+                        ₪{dep.expectedMaturityNet.toLocaleString('he-IL', { maximumFractionDigits: 0 })}
+                      </strong>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Dates Row */}

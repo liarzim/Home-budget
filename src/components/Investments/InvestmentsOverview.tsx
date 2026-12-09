@@ -398,7 +398,7 @@ export const InvestmentsOverview: React.FC<InvestmentsOverviewProps> = ({
           </div>
 
           <div style={{ marginTop: '12px' }}>
-            <span style={{ fontSize: '0.78rem', color: '#64748B' }}>{isHe ? 'שווי נוכחי נטו לפדיון:' : 'Net Value:'}</span>
+            <span style={{ fontSize: '0.78rem', color: '#64748B' }}>{isHe ? 'שווי נוכחי נטו:' : 'Current Net Value:'}</span>
             <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0F172A' }}>
               ₪{pillarStats.depositsTotal.toLocaleString('he-IL', { maximumFractionDigits: 0 })}
             </div>
