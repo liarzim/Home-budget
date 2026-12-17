@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { TransformedImportRow, Category, BusinessMapping } from '../../lib/types';
 import { saveBusinessMapping } from '../../lib/services/mappingService';
-import { applyClassificationToRows } from '../../lib/classifier';
+import { applyClassificationToRows, classifyPayee } from '../../lib/classifier';
 import { formatDate } from '../../lib/i18n';
 
 interface PreviewStepProps {
@@ -145,8 +145,21 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
       onNewMappingCreated(newRule);
 
       // Re-classify all rows in real time with the new rule added!
+      // Rows that were manually assigned and match the new rule should now reflect the saved rule.
       const updatedMappings = [newRule, ...businessMappings];
-      const reclassifiedRows = applyClassificationToRows(rows, updatedMappings, categories);
+      const rowsWithNewRule = rows.map((row) => {
+        const directMatch = classifyPayee(row.payee_name, [newRule], categories);
+        if (directMatch.categoryId && directMatch.matchedRule) {
+          return {
+            ...row,
+            category_id: directMatch.categoryId,
+            auto_matched_rule: directMatch.matchedRule,
+            notes: `Auto-mapped by rule: ${directMatch.matchedRule}`,
+          };
+        }
+        return row;
+      });
+      const reclassifiedRows = applyClassificationToRows(rowsWithNewRule, updatedMappings, categories);
       onRowsUpdated(reclassifiedRows);
     } catch (err) {
       console.error('Failed to create auto-rule:', err);
