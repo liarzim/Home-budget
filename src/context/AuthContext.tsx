@@ -138,6 +138,7 @@ interface AuthContextType {
   removeHouseholdMember: (memberId: string) => Promise<{ success: boolean; error?: string }>;
   addMacroCategory: (name: string, type: 'expense' | 'income', color?: string, icon?: string, displayOrder?: number) => void;
   updateMacroCategory: (id: string, name: string, color?: string, icon?: string, displayOrder?: number) => void;
+  reorderMacroCategories: (orderedIds: string[]) => void;
   deleteMacroCategory: (id: string) => void;
   batchAddMacroCategories: (macros: Partial<MacroCategory>[]) => void;
   addCategory: (name: string, type: 'expense' | 'income', color?: string, icon?: string, macroCategoryId?: string | null, parentId?: string | null) => void;
@@ -1844,6 +1845,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const reorderMacroCategories = (orderedIds: string[]) => {
+    const orderMap = new Map<string, number>();
+    orderedIds.forEach((id, idx) => orderMap.set(id, idx + 1));
+
+    const now = new Date().toISOString();
+    const updatedList = macroCategories
+      .map((mc) => {
+        const newOrder = orderMap.get(mc.id);
+        return newOrder !== undefined
+          ? { ...mc, display_order: newOrder, updated_at: now }
+          : mc;
+      })
+      .sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+
+    setMacroCategories(updatedList);
+
+    if (isSupabaseConfigured && !isDemoMode) {
+      updatedList.forEach((mc) => {
+        if (orderMap.has(mc.id)) {
+          supabase
+            .from('macro_categories')
+            .update({ display_order: mc.display_order, updated_at: now })
+            .eq('id', mc.id)
+            .then();
+        }
+      });
+    }
+  };
+
   const deleteMacroCategory = (id: string) => {
     setMacroCategories((prev) => prev.filter((mc) => mc.id !== id));
 
@@ -2317,6 +2347,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         removeHouseholdMember,
         addMacroCategory,
         updateMacroCategory,
+        reorderMacroCategories,
         deleteMacroCategory,
         batchAddMacroCategories,
         addCategory,

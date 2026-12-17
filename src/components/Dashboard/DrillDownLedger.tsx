@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -19,6 +19,9 @@ import {
   Layers,
   FolderTree,
   Tag,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { MacroGroup, CategoryDrillDown, Transaction, Category } from '../../lib/types';
@@ -42,10 +45,19 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
   onToggleHideTransaction,
   onTransactionUpdated,
 }) => {
-  const { language, showHiddenNotice, canEditRecords, canDeleteRecords } = useAuth();
+  const { language, showHiddenNotice, canEditRecords, canDeleteRecords, reorderMacroCategories } = useAuth();
 
   // Filter state: All, Incomes only, or Expenses only
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
+
+  // Reordering state (Drag & Drop + Arrow buttons)
+  const [draggedMacroId, setDraggedMacroId] = useState<string | null>(null);
+  const [dragOverMacroId, setDragOverMacroId] = useState<string | null>(null);
+  const [optimisticOrderIds, setOptimisticOrderIds] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    setOptimisticOrderIds(null);
+  }, [macroGroups]);
 
   // State for expanded Level 1 (Macro Groups)
   const [expandedMacroIds, setExpandedMacroIds] = useState<Record<string, boolean>>({});
@@ -111,9 +123,56 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
     }
   };
 
-  const incomeCount = macroGroups.filter((g) => g.type === 'income').length;
-  const expenseCount = macroGroups.filter((g) => g.type === 'expense').length;
-  const displayedGroups = macroGroups.filter((g) => typeFilter === 'all' || g.type === typeFilter);
+  const orderedMacroGroups = optimisticOrderIds
+    ? [...macroGroups].sort((a, b) => {
+        const idxA = optimisticOrderIds.indexOf(a.id);
+        const idxB = optimisticOrderIds.indexOf(b.id);
+        return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
+      })
+    : macroGroups;
+
+  const incomeCount = orderedMacroGroups.filter((g) => g.type === 'income').length;
+  const expenseCount = orderedMacroGroups.filter((g) => g.type === 'expense').length;
+  const displayedGroups = orderedMacroGroups.filter((g) => typeFilter === 'all' || g.type === typeFilter);
+
+  const commitDisplayedOrder = (newDisplayedIds: string[]) => {
+    const displayedSet = new Set(newDisplayedIds);
+    let ptr = 0;
+    const fullOrderedIds = orderedMacroGroups.map((g) =>
+      displayedSet.has(g.id) ? newDisplayedIds[ptr++] : g.id
+    );
+    setOptimisticOrderIds(fullOrderedIds);
+    reorderMacroCategories(fullOrderedIds);
+  };
+
+  const handleMoveMacro = (macroId: string, direction: -1 | 1) => {
+    const currentIds = displayedGroups.map((g) => g.id);
+    const idx = currentIds.indexOf(macroId);
+    const targetIdx = idx + direction;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= currentIds.length) return;
+    const nextIds = [...currentIds];
+    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+    commitDisplayedOrder(nextIds);
+  };
+
+  const handleMacroDrop = (targetMacroId: string) => {
+    if (!draggedMacroId || draggedMacroId === targetMacroId) {
+      setDraggedMacroId(null);
+      setDragOverMacroId(null);
+      return;
+    }
+    const currentIds = displayedGroups.map((g) => g.id);
+    const fromIdx = currentIds.indexOf(draggedMacroId);
+    const toIdx = currentIds.indexOf(targetMacroId);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const nextIds = [...currentIds];
+      const [moved] = nextIds.splice(fromIdx, 1);
+      nextIds.splice(toIdx, 0, moved);
+      commitDisplayedOrder(nextIds);
+    }
+    setDraggedMacroId(null);
+    setDragOverMacroId(null);
+  };
 
   return (
     <div style={styles.container}>
@@ -169,13 +228,52 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
               : 'No macro groups found matching the selected filter.'}
           </div>
         ) : (
-          displayedGroups.map((group) => {
+          displayedGroups.map((group, groupIdx) => {
           const isExpanded = expandedMacroIds[group.id] ?? true;
           const isExpense = group.type === 'expense';
           const iconColor = group.color || (isExpense ? 'var(--primary)' : 'var(--success)');
+          const isDragging = draggedMacroId === group.id;
+          const isDragOver = dragOverMacroId === group.id && draggedMacroId !== group.id;
 
           return (
-            <div key={group.id} style={styles.macroCard} className="animate-fade-in">
+            <div
+              key={group.id}
+              draggable={canEditRecords}
+              onDragStart={(e) => {
+                if (!canEditRecords) return;
+                setDraggedMacroId(group.id);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', group.id);
+              }}
+              onDragOver={(e) => {
+                if (!canEditRecords || !draggedMacroId) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverMacroId !== group.id) {
+                  setDragOverMacroId(group.id);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverMacroId === group.id) {
+                  setDragOverMacroId(null);
+                }
+              }}
+              onDrop={(e) => {
+                if (!canEditRecords) return;
+                e.preventDefault();
+                handleMacroDrop(group.id);
+              }}
+              onDragEnd={() => {
+                setDraggedMacroId(null);
+                setDragOverMacroId(null);
+              }}
+              style={{
+                ...styles.macroCard,
+                ...(isDragging ? styles.macroCardDragging : {}),
+                ...(isDragOver ? styles.macroCardDragOver : {}),
+              }}
+              className="animate-fade-in"
+            >
               {/* =======================================================
                   LEVEL 1: MACRO GROUP HEADER
                   ======================================================= */}
@@ -187,6 +285,48 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
                 onClick={() => toggleMacro(group.id)}
               >
                 <div style={styles.macroLeft}>
+                  {canEditRecords && (
+                    <div
+                      style={styles.reorderControls}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span
+                        style={styles.dragHandle}
+                        title={language === 'he' ? 'גרור לשינוי סדר' : 'Drag to reorder'}
+                      >
+                        <GripVertical size={15} />
+                      </span>
+                      <div style={styles.arrowBtnsCol}>
+                        <button
+                          type="button"
+                          style={{
+                            ...styles.arrowBtn,
+                            ...(groupIdx === 0 ? styles.arrowBtnDisabled : {}),
+                          }}
+                          disabled={groupIdx === 0}
+                          onClick={() => handleMoveMacro(group.id, -1)}
+                          title={language === 'he' ? 'הזז למעלה' : 'Move up'}
+                          aria-label={language === 'he' ? 'הזז למעלה' : 'Move up'}
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          style={{
+                            ...styles.arrowBtn,
+                            ...(groupIdx === displayedGroups.length - 1 ? styles.arrowBtnDisabled : {}),
+                          }}
+                          disabled={groupIdx === displayedGroups.length - 1}
+                          onClick={() => handleMoveMacro(group.id, 1)}
+                          title={language === 'he' ? 'הזז למטה' : 'Move down'}
+                          aria-label={language === 'he' ? 'הזז למטה' : 'Move down'}
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <button style={styles.chevronBtn}>
                     {isExpanded ? (
                       <ChevronDown size={18} color="var(--text-secondary)" />
@@ -499,6 +639,49 @@ const styles: { [key: string]: React.CSSProperties } = {
     border: '1px solid var(--border-main)',
     boxShadow: 'var(--shadow-sm)',
     overflow: 'hidden',
+    transition: 'opacity 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
+  },
+  macroCardDragging: {
+    opacity: 0.55,
+  },
+  macroCardDragOver: {
+    borderColor: 'var(--primary)',
+    boxShadow: '0 0 0 2px rgba(79, 70, 229, 0.2)',
+  },
+  reorderControls: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+  },
+  dragHandle: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    color: 'var(--text-muted)',
+    cursor: 'grab',
+    padding: '4px 2px',
+  },
+  arrowBtnsCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+  },
+  arrowBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '20px',
+    height: '16px',
+    borderRadius: '4px',
+    border: '1px solid var(--border-main)',
+    backgroundColor: 'var(--bg-surface)',
+    color: 'var(--text-secondary)',
+    cursor: 'pointer',
+    padding: 0,
+  },
+  arrowBtnDisabled: {
+    opacity: 0.35,
+    cursor: 'not-allowed',
   },
   macroHeader: {
     display: 'flex',
