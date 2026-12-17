@@ -145,14 +145,19 @@ export const ManualEntryScreen: React.FC = () => {
       // Add to local state
       addTransaction(res.transaction);
 
+      const displayPayee =
+        formData.payee_name.trim() ||
+        res.transaction.payee_name ||
+        (language === 'he' ? 'הכנסה' : 'Income');
+
       setSuccessMsg(
         language === 'he'
           ? `תנועה בסך ${currencySymbol}${parseFloat(formData.amount).toLocaleString('en-US', {
               minimumFractionDigits: 2,
-            })} עבור "${formData.payee_name}" נרשמה בהצלחה!`
+            })} עבור "${displayPayee}" נרשמה בהצלחה!`
           : `Transaction of ${currencySymbol}${parseFloat(formData.amount).toLocaleString('en-US', {
               minimumFractionDigits: 2,
-            })} for "${formData.payee_name}" recorded successfully!`
+            })} for "${displayPayee}" recorded successfully!`
       );
 
       // Reset form
@@ -418,37 +423,39 @@ export const ManualEntryScreen: React.FC = () => {
 
           {/* 3. Payee & Category Row */}
           <div style={styles.formRow}>
-            {/* Payee / Description Field */}
-            <div style={{ flex: 1.3, ...styles.formGroup }}>
-              <label style={styles.fieldLabel}>
-                {language === 'he' ? 'שם בית עסק / מוטב / תיאור' : 'Payee / Business / Description'}{' '}
-                <span style={{ color: 'var(--danger)' }}>*</span>
-              </label>
-              <div style={styles.inputWrapper}>
-                <Store size={16} color="var(--text-secondary)" style={{ marginLeft: '10px' }} />
-                <input
-                  type="text"
-                  style={styles.textInput}
-                  placeholder={
-                    language === 'he'
-                      ? 'לדוגמה: שופרסל דיל, פז, שכירות...'
-                      : 'e.g. Shufersal Deal, Paz, Landlord Rent...'
-                  }
-                  value={formData.payee_name}
-                  onChange={(e) => handleFieldChange('payee_name', e.target.value)}
-                  required
-                />
-              </div>
-              {detectedCategory && (
-                <div style={styles.autoDetectedPill}>
-                  <Sparkles size={13} color="var(--primary)" />
-                  <span>
-                    {language === 'he' ? 'זוהה סיווג אוטומטי לפי הכלל ' : 'Auto-matched rule for '}
-                    "{detectedRule?.pattern}": <strong>{formatCategoryName(detectedCategory.name, language)}</strong>
-                  </span>
+            {/* Payee / Description Field (not required/shown for income) */}
+            {formData.transaction_type !== 'income' && (
+              <div style={{ flex: 1.3, ...styles.formGroup }}>
+                <label style={styles.fieldLabel}>
+                  {language === 'he' ? 'שם בית עסק / מוטב / תיאור' : 'Payee / Business / Description'}{' '}
+                  <span style={{ color: 'var(--danger)' }}>*</span>
+                </label>
+                <div style={styles.inputWrapper}>
+                  <Store size={16} color="var(--text-secondary)" style={{ marginLeft: '10px' }} />
+                  <input
+                    type="text"
+                    style={styles.textInput}
+                    placeholder={
+                      language === 'he'
+                        ? 'לדוגמה: שופרסל דיל, פז, שכירות...'
+                        : 'e.g. Shufersal Deal, Paz, Landlord Rent...'
+                    }
+                    value={formData.payee_name}
+                    onChange={(e) => handleFieldChange('payee_name', e.target.value)}
+                    required
+                  />
                 </div>
-              )}
-            </div>
+                {detectedCategory && (
+                  <div style={styles.autoDetectedPill}>
+                    <Sparkles size={13} color="var(--primary)" />
+                    <span>
+                      {language === 'he' ? 'זוהה סיווג אוטומטי לפי הכלל ' : 'Auto-matched rule for '}
+                      "{detectedRule?.pattern}": <strong>{formatCategoryName(detectedCategory.name, language)}</strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Category Dropdown */}
             <div style={{ flex: 1.1, ...styles.formGroup }}>

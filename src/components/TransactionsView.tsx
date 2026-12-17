@@ -137,7 +137,7 @@ export const TransactionsView: React.FC = () => {
 
   const handleSaveTransaction = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPayee.trim() || !newAmount) return;
+    if ((newType !== 'income' && !newPayee.trim()) || !newAmount) return;
     const parsedAmount = parseFloat(newAmount);
     if (isNaN(parsedAmount) || parsedAmount <= 0) return;
 
@@ -152,12 +152,19 @@ export const TransactionsView: React.FC = () => {
       if (savingsCat) catId = savingsCat.id;
     }
 
+    const selectedCat = catId ? categories.find((c) => c.id === catId) : undefined;
+    const resolvedPayee =
+      newPayee.trim() ||
+      (newType === 'income'
+        ? selectedCat?.name || (language === 'he' ? 'הכנסה' : 'Income')
+        : '');
+
     const notesText = isSavings
       ? `[Savings Deposit] ${newNotes}`.trim()
       : newNotes || (detectedCategory ? `Auto-mapped by rule: ${detectedRule?.pattern}` : undefined);
 
     addTransaction({
-      payee_name: newPayee.trim(),
+      payee_name: resolvedPayee,
       amount: parsedAmount,
       transaction_type: effectiveType,
       category_id: catId,
@@ -949,33 +956,35 @@ export const TransactionsView: React.FC = () => {
                 </button>
               </div>
 
-              {/* 2. Payee with Auto-Mapping */}
-              <div style={styles.formGroup}>
-                <label style={styles.inputLabel}>
-                  {language === 'he' ? 'שם בית עסק / מוטב' : 'Payee / Merchant Name'}
-                </label>
-                <input
-                  style={styles.textInput}
-                  type="text"
-                  placeholder={
-                    language === 'he'
-                      ? 'לדוגמה: שופרסל, פז, נטפליקס, משכורת...'
-                      : 'e.g. SHUFERSAL, PAZ, NETFLIX, Salary'
-                  }
-                  value={newPayee}
-                  onChange={(e) => handlePayeeChange(e.target.value)}
-                  required
-                />
-                {detectedCategory && (
-                  <div style={styles.autoDetectedPill}>
-                    <Sparkles size={13} color="var(--primary)" />
-                    <span>
-                      {language === 'he' ? 'זוהה סיווג אוטומטי לפי הכלל ' : 'Auto-matched rule for '}
-                      "{detectedRule?.pattern}": <strong>{formatCategoryName(detectedCategory.name, language)}</strong>
-                    </span>
-                  </div>
-                )}
-              </div>
+              {/* 2. Payee with Auto-Mapping (not required/shown for income) */}
+              {newType !== 'income' && (
+                <div style={styles.formGroup}>
+                  <label style={styles.inputLabel}>
+                    {language === 'he' ? 'שם בית עסק / מוטב' : 'Payee / Merchant Name'}
+                  </label>
+                  <input
+                    style={styles.textInput}
+                    type="text"
+                    placeholder={
+                      language === 'he'
+                        ? 'לדוגמה: שופרסל, פז, נטפליקס, משכורת...'
+                        : 'e.g. SHUFERSAL, PAZ, NETFLIX, Salary'
+                    }
+                    value={newPayee}
+                    onChange={(e) => handlePayeeChange(e.target.value)}
+                    required
+                  />
+                  {detectedCategory && (
+                    <div style={styles.autoDetectedPill}>
+                      <Sparkles size={13} color="var(--primary)" />
+                      <span>
+                        {language === 'he' ? 'זוהה סיווג אוטומטי לפי הכלל ' : 'Auto-matched rule for '}
+                        "{detectedRule?.pattern}": <strong>{formatCategoryName(detectedCategory.name, language)}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 3. Amount & Date */}
               <div style={styles.twoColumnRow}>

@@ -25,7 +25,12 @@ export async function createManualTransaction(
     };
   }
 
-  const cleanPayee = formData.payee_name.trim();
+  const selectedCategory = formData.category_id
+    ? categories.find((c) => c.id === formData.category_id)
+    : undefined;
+  const cleanPayee =
+    formData.payee_name.trim() ||
+    (formData.transaction_type === 'income' ? selectedCategory?.name || 'הכנסה' : '');
   if (!cleanPayee) {
     return {
       success: false,
