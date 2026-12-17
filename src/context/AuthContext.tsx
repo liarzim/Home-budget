@@ -122,7 +122,7 @@ interface AuthContextType {
   logout: () => Promise<void>;
   switchHousehold: (householdId: string) => void;
   toggleTransactionVisibility: (id: string) => Promise<boolean>;
-  addTransaction: (tx: Partial<Transaction>) => Promise<boolean>;
+  addTransaction: (tx: Partial<Transaction>, skipDbInsert?: boolean) => Promise<boolean>;
   updateTransaction: (id: string, updates: Partial<Transaction>) => Promise<boolean>;
   deleteTransaction: (id: string) => Promise<boolean>;
   addBatchTransactions: (txs: Transaction[]) => void;
@@ -1402,7 +1402,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return true;
   };
 
-  const addTransaction = async (tx: Partial<Transaction>): Promise<boolean> => {
+  const addTransaction = async (tx: Partial<Transaction>, skipDbInsert: boolean = false): Promise<boolean> => {
     if (!activeHousehold) return false;
     const newTx: Transaction = {
       id: tx.id || generateUUID(),
@@ -1432,7 +1432,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
 
-    if (isSupabaseConfigured && !isDemoMode) {
+    if (isSupabaseConfigured && !isDemoMode && !skipDbInsert) {
       try {
         const { error } = await supabase
           .from('transactions')

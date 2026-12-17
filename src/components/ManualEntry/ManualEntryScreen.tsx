@@ -142,8 +142,8 @@ export const ManualEntryScreen: React.FC = () => {
         throw new Error(res.error || (language === 'he' ? 'שגיאה בשמירת התנועה' : 'Failed to save manual transaction'));
       }
 
-      // Add to local state
-      addTransaction(res.transaction);
+      // Add to local state (already inserted into Supabase by createManualTransaction)
+      addTransaction(res.transaction, true);
 
       const displayPayee =
         formData.payee_name.trim() ||
