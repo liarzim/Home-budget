@@ -546,7 +546,13 @@ export function transformRowsWithMapping(
     const rawPayee = mapping.payeeColumn ? row[mapping.payeeColumn] : '';
     const payeeName = String(rawPayee ?? '').trim() || 'Unknown Payee';
 
-    // 3. Billing Amount (in household currency)
+    // 3. Original Transaction Amount (parsed first so a 0/blank billing amount with a valid tx amount stays valid)
+    let originalAmount: number | null = null;
+    if (mapping.originalAmountColumn && row[mapping.originalAmountColumn] !== '' && row[mapping.originalAmountColumn] !== undefined && row[mapping.originalAmountColumn] !== null) {
+      originalAmount = parseAmountValue(row[mapping.originalAmountColumn]);
+    }
+
+    // 4. Billing Amount (in household currency)
     let amount = 0;
     let transactionType: TransactionType = 'expense';
     let isValid = true;
@@ -572,8 +578,14 @@ export function transformRowsWithMapping(
       // Single amount column
       const parsedAmount = mapping.amountColumn ? parseAmountValue(row[mapping.amountColumn]) : null;
       if (parsedAmount === null) {
-        isValid = false;
-        validationError = 'Invalid amount';
+        if (originalAmount !== null) {
+          // Blank/unbilled amount with a valid original transaction amount (e.g. waived fee / 0 billing)
+          amount = 0;
+          transactionType = 'expense';
+        } else {
+          isValid = false;
+          validationError = 'Invalid amount';
+        }
       } else {
         let finalAmount = parsedAmount;
         if (mapping.reverseAmountSign) {
@@ -590,13 +602,8 @@ export function transformRowsWithMapping(
       }
     }
 
-    // 4. Original Transaction Amount & Currency
-    let originalAmount: number | null = null;
+    // 5. Original Transaction Currency
     let originalCurrency: string | null = null;
-
-    if (mapping.originalAmountColumn && row[mapping.originalAmountColumn] !== '' && row[mapping.originalAmountColumn] !== undefined && row[mapping.originalAmountColumn] !== null) {
-      originalAmount = parseAmountValue(row[mapping.originalAmountColumn]);
-    }
 
     const detectedCurrency =
       (mapping.originalCurrencyColumn
