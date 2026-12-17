@@ -530,7 +530,7 @@ export function transformRowsWithMapping(
   return rows.map((row, index) => {
     const formattedRow = formattedRows?.[index];
 
-    // 1. Dates (Transaction Date & Billing Date)
+    // 1. Dates (Billing Date prioritized as primary accounting date, falling back to Transaction Date)
     const rawTxDate = mapping.dateColumn ? row[mapping.dateColumn] : null;
     const rawBillingDate = mapping.billingDateColumn ? row[mapping.billingDateColumn] : null;
     
@@ -538,8 +538,8 @@ export function transformRowsWithMapping(
     const parsedBillingDate = rawBillingDate ? parseDateValue(rawBillingDate) : null;
     const fallbackBillingDate = mapping.defaultBillingDate ? parseDateValue(mapping.defaultBillingDate) : null;
     
-    // Effective primary date
-    const finalTxDate = parsedTxDate || parsedBillingDate || fallbackBillingDate || new Date().toISOString().split('T')[0];
+    // Effective primary date: prioritize billing date so transactions appear in their billing month
+    const finalTxDate = parsedBillingDate || fallbackBillingDate || parsedTxDate || new Date().toISOString().split('T')[0];
     const finalBillingDate = parsedBillingDate || fallbackBillingDate || parsedTxDate || null;
 
     // 2. Payee / Merchant Name
