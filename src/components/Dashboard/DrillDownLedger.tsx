@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Lock,
   ShoppingBag,
   Briefcase,
@@ -50,16 +51,18 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
   // Filter state: All, Incomes only, or Expenses only
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
 
-  // Reordering state (Drag & Drop + Arrow buttons)
+  // Reordering & hover state (Drag & Drop + Arrow buttons)
   const [draggedMacroId, setDraggedMacroId] = useState<string | null>(null);
   const [dragOverMacroId, setDragOverMacroId] = useState<string | null>(null);
+  const [hoveredMacroId, setHoveredMacroId] = useState<string | null>(null);
+  const [hoveredArrowKey, setHoveredArrowKey] = useState<string | null>(null);
   const [optimisticOrderIds, setOptimisticOrderIds] = useState<string[] | null>(null);
 
   useEffect(() => {
     setOptimisticOrderIds(null);
   }, [macroGroups]);
 
-  // State for expanded Level 1 (Macro Groups)
+  // State for expanded Level 1 (Macro Groups) - collapsed by default
   const [expandedMacroIds, setExpandedMacroIds] = useState<Record<string, boolean>>({});
 
   // State for expanded Level 2 (Categories)
@@ -71,7 +74,7 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
   const toggleMacro = (id: string) => {
     setExpandedMacroIds((prev) => ({
       ...prev,
-      [id]: prev[id] === undefined ? false : !prev[id],
+      [id]: !(prev[id] ?? false),
     }));
   };
 
@@ -229,16 +232,21 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
           </div>
         ) : (
           displayedGroups.map((group, groupIdx) => {
-          const isExpanded = expandedMacroIds[group.id] ?? true;
+          const isExpanded = expandedMacroIds[group.id] ?? false;
           const isExpense = group.type === 'expense';
           const iconColor = group.color || (isExpense ? 'var(--primary)' : 'var(--success)');
           const isDragging = draggedMacroId === group.id;
           const isDragOver = dragOverMacroId === group.id && draggedMacroId !== group.id;
+          const isHovered = hoveredMacroId === group.id && !isDragging && !isDragOver;
+          const upKey = `${group.id}-up`;
+          const downKey = `${group.id}-down`;
 
           return (
             <div
               key={group.id}
               draggable={canEditRecords}
+              onMouseEnter={() => setHoveredMacroId(group.id)}
+              onMouseLeave={() => setHoveredMacroId((prev) => (prev === group.id ? null : prev))}
               onDragStart={(e) => {
                 if (!canEditRecords) return;
                 setDraggedMacroId(group.id);
@@ -269,6 +277,8 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
               }}
               style={{
                 ...styles.macroCard,
+                borderInlineStart: `4px solid ${iconColor}`,
+                ...(isHovered ? styles.macroCardHover : {}),
                 ...(isDragging ? styles.macroCardDragging : {}),
                 ...(isDragOver ? styles.macroCardDragOver : {}),
               }}
@@ -280,14 +290,18 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
               <div
                 style={{
                   ...styles.macroHeader,
-                  backgroundColor: isExpanded ? 'var(--bg-surface-subtle)' : 'var(--bg-surface)',
+                  backgroundColor: isDragOver
+                    ? 'rgba(79, 70, 229, 0.04)'
+                    : isExpanded
+                    ? 'var(--bg-surface-subtle)'
+                    : 'var(--bg-surface)',
                 }}
                 onClick={() => toggleMacro(group.id)}
               >
                 <div style={styles.macroLeft}>
                   {canEditRecords && (
                     <div
-                      style={styles.reorderControls}
+                      style={styles.reorderCapsule}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <span
@@ -296,34 +310,41 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
                       >
                         <GripVertical size={15} />
                       </span>
-                      <div style={styles.arrowBtnsCol}>
-                        <button
-                          type="button"
-                          style={{
-                            ...styles.arrowBtn,
-                            ...(groupIdx === 0 ? styles.arrowBtnDisabled : {}),
-                          }}
-                          disabled={groupIdx === 0}
-                          onClick={() => handleMoveMacro(group.id, -1)}
-                          title={language === 'he' ? 'הזז למעלה' : 'Move up'}
-                          aria-label={language === 'he' ? 'הזז למעלה' : 'Move up'}
-                        >
-                          <ArrowUp size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          style={{
-                            ...styles.arrowBtn,
-                            ...(groupIdx === displayedGroups.length - 1 ? styles.arrowBtnDisabled : {}),
-                          }}
-                          disabled={groupIdx === displayedGroups.length - 1}
-                          onClick={() => handleMoveMacro(group.id, 1)}
-                          title={language === 'he' ? 'הזז למטה' : 'Move down'}
-                          aria-label={language === 'he' ? 'הזז למטה' : 'Move down'}
-                        >
-                          <ArrowDown size={12} />
-                        </button>
-                      </div>
+                      <span style={styles.capsuleDivider} />
+                      <button
+                        type="button"
+                        style={{
+                          ...styles.capsuleArrowBtn,
+                          ...(hoveredArrowKey === upKey && groupIdx !== 0 ? styles.capsuleArrowBtnHover : {}),
+                          ...(groupIdx === 0 ? styles.arrowBtnDisabled : {}),
+                        }}
+                        disabled={groupIdx === 0}
+                        onMouseEnter={() => setHoveredArrowKey(upKey)}
+                        onMouseLeave={() => setHoveredArrowKey(null)}
+                        onClick={() => handleMoveMacro(group.id, -1)}
+                        title={language === 'he' ? 'הזז למעלה' : 'Move up'}
+                        aria-label={language === 'he' ? 'הזז למעלה' : 'Move up'}
+                      >
+                        <ChevronUp size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        style={{
+                          ...styles.capsuleArrowBtn,
+                          ...(hoveredArrowKey === downKey && groupIdx !== displayedGroups.length - 1
+                            ? styles.capsuleArrowBtnHover
+                            : {}),
+                          ...(groupIdx === displayedGroups.length - 1 ? styles.arrowBtnDisabled : {}),
+                        }}
+                        disabled={groupIdx === displayedGroups.length - 1}
+                        onMouseEnter={() => setHoveredArrowKey(downKey)}
+                        onMouseLeave={() => setHoveredArrowKey(null)}
+                        onClick={() => handleMoveMacro(group.id, 1)}
+                        title={language === 'he' ? 'הזז למטה' : 'Move down'}
+                        aria-label={language === 'he' ? 'הזז למטה' : 'Move down'}
+                      >
+                        <ChevronDown size={15} />
+                      </button>
                     </div>
                   )}
 
@@ -335,7 +356,13 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
                     )}
                   </button>
 
-                  <div style={{ ...styles.macroIconWrap, backgroundColor: `${iconColor}15` }}>
+                  <div
+                    style={{
+                      ...styles.macroIconWrap,
+                      backgroundColor: `${iconColor}14`,
+                      border: `1px solid ${iconColor}2A`,
+                    }}
+                  >
                     {getMacroIcon(group.icon, iconColor)}
                   </div>
 
@@ -635,23 +662,33 @@ const styles: { [key: string]: React.CSSProperties } = {
   },
   macroCard: {
     backgroundColor: 'var(--bg-surface)',
-    borderRadius: 'var(--radius-lg)',
+    borderRadius: '14px',
     border: '1px solid var(--border-main)',
     boxShadow: 'var(--shadow-sm)',
     overflow: 'hidden',
-    transition: 'opacity 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
+    transition: 'transform 0.18s ease, opacity 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease',
+  },
+  macroCardHover: {
+    transform: 'translateY(-1px)',
+    boxShadow: '0 8px 20px -6px rgba(15, 23, 42, 0.10)',
   },
   macroCardDragging: {
-    opacity: 0.55,
+    opacity: 0.48,
+    transform: 'scale(0.99)',
   },
   macroCardDragOver: {
     borderColor: 'var(--primary)',
-    boxShadow: '0 0 0 2px rgba(79, 70, 229, 0.2)',
+    boxShadow: '0 10px 26px -6px rgba(79, 70, 229, 0.25)',
   },
-  reorderControls: {
-    display: 'flex',
+  reorderCapsule: {
+    display: 'inline-flex',
     alignItems: 'center',
-    gap: '4px',
+    gap: '2px',
+    padding: '3px 6px',
+    borderRadius: '999px',
+    backgroundColor: 'var(--bg-surface-subtle)',
+    border: '1px solid var(--border-subtle)',
+    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
   },
   dragHandle: {
     display: 'flex',
@@ -659,28 +696,36 @@ const styles: { [key: string]: React.CSSProperties } = {
     justifyContent: 'center',
     color: 'var(--text-muted)',
     cursor: 'grab',
-    padding: '4px 2px',
+    padding: '3px 2px',
+    borderRadius: '999px',
   },
-  arrowBtnsCol: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
+  capsuleDivider: {
+    width: '1px',
+    height: '14px',
+    backgroundColor: 'var(--border-main)',
+    margin: '0 2px',
   },
-  arrowBtn: {
+  capsuleArrowBtn: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    width: '20px',
-    height: '16px',
-    borderRadius: '4px',
-    border: '1px solid var(--border-main)',
-    backgroundColor: 'var(--bg-surface)',
+    width: '24px',
+    height: '24px',
+    borderRadius: '50%',
+    border: 'none',
+    backgroundColor: 'transparent',
     color: 'var(--text-secondary)',
     cursor: 'pointer',
     padding: 0,
+    transition: 'background-color 0.15s ease, color 0.15s ease, transform 0.15s ease',
+  },
+  capsuleArrowBtnHover: {
+    backgroundColor: 'rgba(79, 70, 229, 0.12)',
+    color: 'var(--primary)',
+    transform: 'scale(1.08)',
   },
   arrowBtnDisabled: {
-    opacity: 0.35,
+    opacity: 0.28,
     cursor: 'not-allowed',
   },
   macroHeader: {
