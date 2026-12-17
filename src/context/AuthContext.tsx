@@ -125,7 +125,7 @@ interface AuthContextType {
   addTransaction: (tx: Partial<Transaction>, skipDbInsert?: boolean) => Promise<boolean>;
   updateTransaction: (id: string, updates: Partial<Transaction>) => Promise<boolean>;
   deleteTransaction: (id: string) => Promise<boolean>;
-  addBatchTransactions: (txs: Transaction[]) => void;
+  addBatchTransactions: (txs: Transaction[], skipDbInsert?: boolean) => void;
   addHousehold: (name: string, currency?: string, icon?: string, color?: string) => Promise<Household | null>;
   createHouseholdAsSuperUser: (name: string, currency?: string, icon?: string, color?: string) => Promise<Household | null>;
   updateHousehold: (
@@ -1467,7 +1467,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return true;
   };
 
-  const addBatchTransactions = (txs: Transaction[]) => {
+  const addBatchTransactions = (txs: Transaction[], skipDbInsert: boolean = false) => {
     if (!activeHousehold) return;
     const mappedTxs = txs.map((tx) => ({
       ...tx,
@@ -1476,9 +1476,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       is_hidden: tx.is_hidden ?? false,
     }));
 
-    setTransactions((prev) => [...mappedTxs, ...prev]);
+    const updatedTxs = [...mappedTxs, ...transactions];
+    setTransactions(updatedTxs);
 
-    if (isSupabaseConfigured && !isDemoMode) {
+    if (isDemoMode) {
+      localStorage.setItem('demo_transactions', JSON.stringify(updatedTxs));
+      return;
+    }
+
+    if (isSupabaseConfigured && !isDemoMode && !skipDbInsert) {
       supabase
         .from('transactions')
         .insert(

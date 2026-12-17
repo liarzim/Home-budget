@@ -161,8 +161,8 @@ export const ImportWizard: React.FC = () => {
         throw new Error(result.error || 'Failed to insert transactions into database');
       }
 
-      // Add to local state
-      addBatchTransactions(result.insertedTransactions);
+      // Add to local state (already inserted into Supabase by bulkInsertTransactions)
+      addBatchTransactions(result.insertedTransactions, true);
 
       // Compute statistics for success screen
       const activeSelected = selectedRows.filter((r) => !r.is_hidden);
