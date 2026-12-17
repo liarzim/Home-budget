@@ -46,11 +46,14 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
   onToggleHideTransaction,
   onTransactionUpdated,
 }) => {
-  const { user, activeHousehold, language, showHiddenNotice, canEditRecords, canDeleteRecords, reorderMacroCategories } = useAuth();
+  const { user, activeHousehold, language, showHiddenNotice, canEditRecords, canDeleteRecords, reorderMacroCategories, saveUserViewPreferences } = useAuth();
 
+  const scopeKey = `drilldown_${activeHousehold?.id || 'default'}`;
   const viewPrefsKey = `hb_drilldown_view_${user?.id || (isDemoMode ? 'demo' : 'anon')}_${activeHousehold?.id || 'default'}`;
 
   const loadViewPrefs = () => {
+    const dbPrefs = user?.view_preferences?.[scopeKey];
+    if (dbPrefs && typeof dbPrefs === 'object') return dbPrefs;
     try {
       if (typeof window === 'undefined') return null;
       const raw = localStorage.getItem(viewPrefsKey);
@@ -93,45 +96,61 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
     return prefs?.expandedCategoryIds && typeof prefs.expandedCategoryIds === 'object' ? prefs.expandedCategoryIds : {};
   });
 
-  // Reload saved preferences when switching user/household
+  // Reload saved preferences when switching user/household or when DB profile loads
   useEffect(() => {
     const prefs = loadViewPrefs();
     setTypeFilter(prefs?.typeFilter === 'income' || prefs?.typeFilter === 'expense' ? prefs.typeFilter : 'all');
     setExpandedMacroIds(prefs?.expandedMacroIds && typeof prefs.expandedMacroIds === 'object' ? prefs.expandedMacroIds : {});
     setExpandedCategoryIds(prefs?.expandedCategoryIds && typeof prefs.expandedCategoryIds === 'object' ? prefs.expandedCategoryIds : {});
     setSavedOrderIds(Array.isArray(prefs?.macroOrderIds) ? prefs.macroOrderIds : null);
-  }, [viewPrefsKey]);
-
-  // Persist view preferences whenever user changes layout/filter/expand state
-  useEffect(() => {
-    try {
-      if (typeof window === 'undefined') return;
-      localStorage.setItem(
-        viewPrefsKey,
-        JSON.stringify({
-          typeFilter,
-          expandedMacroIds,
-          expandedCategoryIds,
-          macroOrderIds: savedOrderIds,
-        })
-      );
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [viewPrefsKey, typeFilter, expandedMacroIds, expandedCategoryIds, savedOrderIds]);
+  }, [viewPrefsKey, user?.view_preferences]);
 
   // Editing transaction state for Level 3 modal
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
+  const persistViewPrefs = (overrides: Partial<{
+    typeFilter: 'all' | 'income' | 'expense';
+    expandedMacroIds: Record<string, boolean>;
+    expandedCategoryIds: Record<string, boolean>;
+    macroOrderIds: string[] | null;
+  }>) => {
+    const nextPrefs = {
+      typeFilter: overrides.typeFilter ?? typeFilter,
+      expandedMacroIds: overrides.expandedMacroIds ?? expandedMacroIds,
+      expandedCategoryIds: overrides.expandedCategoryIds ?? expandedCategoryIds,
+      macroOrderIds: overrides.macroOrderIds !== undefined ? overrides.macroOrderIds : savedOrderIds,
+    };
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(viewPrefsKey, JSON.stringify(nextPrefs));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    saveUserViewPreferences(scopeKey, nextPrefs);
+  };
+
   const toggleMacro = (id: string) => {
-    setExpandedMacroIds((prev) => ({
-      ...prev,
-      [id]: !(prev[id] ?? false),
-    }));
+    const nextExpanded = {
+      ...expandedMacroIds,
+      [id]: !(expandedMacroIds[id] ?? false),
+    };
+    setExpandedMacroIds(nextExpanded);
+    persistViewPrefs({ expandedMacroIds: nextExpanded });
   };
 
   const toggleCategory = (id: string) => {
-    setExpandedCategoryIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    const nextExpanded = {
+      ...expandedCategoryIds,
+      [id]: !expandedCategoryIds[id],
+    };
+    setExpandedCategoryIds(nextExpanded);
+    persistViewPrefs({ expandedCategoryIds: nextExpanded });
+  };
+
+  const handleTypeFilterChange = (nextFilter: 'all' | 'income' | 'expense') => {
+    setTypeFilter(nextFilter);
+    persistViewPrefs({ typeFilter: nextFilter });
   };
 
   // Helper for macro group names in Hebrew
@@ -199,6 +218,7 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
     );
     setOptimisticOrderIds(fullOrderedIds);
     setSavedOrderIds(fullOrderedIds);
+    persistViewPrefs({ macroOrderIds: fullOrderedIds });
     reorderMacroCategories(fullOrderedIds);
   };
 
@@ -252,7 +272,7 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
               ...styles.filterPill,
               ...(typeFilter === 'all' ? styles.filterPillActive : {}),
             }}
-            onClick={() => setTypeFilter('all')}
+            onClick={() => handleTypeFilterChange('all')}
           >
             {language === 'he' ? `הכל (${macroGroups.length})` : `All (${macroGroups.length})`}
           </button>
@@ -261,7 +281,7 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
               ...styles.filterPill,
               ...(typeFilter === 'income' ? styles.filterPillActiveIncome : {}),
             }}
-            onClick={() => setTypeFilter('income')}
+            onClick={() => handleTypeFilterChange('income')}
           >
             {language === 'he' ? `הכנסות (${incomeCount})` : `Incomes (${incomeCount})`}
           </button>
@@ -270,7 +290,7 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
               ...styles.filterPill,
               ...(typeFilter === 'expense' ? styles.filterPillActiveExpense : {}),
             }}
-            onClick={() => setTypeFilter('expense')}
+            onClick={() => handleTypeFilterChange('expense')}
           >
             {language === 'he' ? `הוצאות (${expenseCount})` : `Expenses (${expenseCount})`}
           </button>

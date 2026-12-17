@@ -139,6 +139,7 @@ interface AuthContextType {
   addMacroCategory: (name: string, type: 'expense' | 'income', color?: string, icon?: string, displayOrder?: number) => void;
   updateMacroCategory: (id: string, name: string, color?: string, icon?: string, displayOrder?: number) => void;
   reorderMacroCategories: (orderedIds: string[]) => void;
+  saveUserViewPreferences: (scopeKey: string, prefs: Record<string, any>) => void;
   deleteMacroCategory: (id: string) => void;
   batchAddMacroCategories: (macros: Partial<MacroCategory>[]) => void;
   addCategory: (name: string, type: 'expense' | 'income', color?: string, icon?: string, macroCategoryId?: string | null, parentId?: string | null) => void;
@@ -1874,6 +1875,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const saveUserViewPreferences = (scopeKey: string, prefs: Record<string, any>) => {
+    const currentUser = userRef.current;
+    if (!currentUser) return;
+    const nextPrefs = {
+      ...(currentUser.view_preferences || {}),
+      [scopeKey]: prefs,
+    };
+    const updatedUser = {
+      ...currentUser,
+      view_preferences: nextPrefs,
+      updated_at: new Date().toISOString(),
+    };
+    userRef.current = updatedUser;
+    setUser(updatedUser);
+
+    if (isSupabaseConfigured && !isDemoMode && currentUser.id) {
+      supabase
+        .from('profiles')
+        .update({
+          view_preferences: nextPrefs,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', currentUser.id)
+        .then(({ error }) => {
+          if (error) {
+            console.warn('Could not persist view_preferences to Supabase:', error.message);
+          }
+        });
+    }
+  };
+
   const deleteMacroCategory = (id: string) => {
     setMacroCategories((prev) => prev.filter((mc) => mc.id !== id));
 
@@ -2348,6 +2380,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addMacroCategory,
         updateMacroCategory,
         reorderMacroCategories,
+        saveUserViewPreferences,
         deleteMacroCategory,
         batchAddMacroCategories,
         addCategory,
