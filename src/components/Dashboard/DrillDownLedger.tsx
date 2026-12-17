@@ -46,27 +46,79 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
   onToggleHideTransaction,
   onTransactionUpdated,
 }) => {
-  const { language, showHiddenNotice, canEditRecords, canDeleteRecords, reorderMacroCategories } = useAuth();
+  const { user, activeHousehold, language, showHiddenNotice, canEditRecords, canDeleteRecords, reorderMacroCategories } = useAuth();
+
+  const viewPrefsKey = `hb_drilldown_view_${user?.id || (isDemoMode ? 'demo' : 'anon')}_${activeHousehold?.id || 'default'}`;
+
+  const loadViewPrefs = () => {
+    try {
+      if (typeof window === 'undefined') return null;
+      const raw = localStorage.getItem(viewPrefsKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
 
   // Filter state: All, Incomes only, or Expenses only
-  const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>(() => {
+    const prefs = loadViewPrefs();
+    return prefs?.typeFilter === 'income' || prefs?.typeFilter === 'expense' ? prefs.typeFilter : 'all';
+  });
 
   // Reordering & hover state (Drag & Drop + Arrow buttons)
   const [draggedMacroId, setDraggedMacroId] = useState<string | null>(null);
   const [dragOverMacroId, setDragOverMacroId] = useState<string | null>(null);
   const [hoveredMacroId, setHoveredMacroId] = useState<string | null>(null);
   const [hoveredArrowKey, setHoveredArrowKey] = useState<string | null>(null);
+  const [savedOrderIds, setSavedOrderIds] = useState<string[] | null>(() => {
+    const prefs = loadViewPrefs();
+    return Array.isArray(prefs?.macroOrderIds) ? prefs.macroOrderIds : null;
+  });
   const [optimisticOrderIds, setOptimisticOrderIds] = useState<string[] | null>(null);
 
   useEffect(() => {
     setOptimisticOrderIds(null);
   }, [macroGroups]);
 
-  // State for expanded Level 1 (Macro Groups) - collapsed by default
-  const [expandedMacroIds, setExpandedMacroIds] = useState<Record<string, boolean>>({});
+  // State for expanded Level 1 (Macro Groups) - collapsed by default unless user saved state
+  const [expandedMacroIds, setExpandedMacroIds] = useState<Record<string, boolean>>(() => {
+    const prefs = loadViewPrefs();
+    return prefs?.expandedMacroIds && typeof prefs.expandedMacroIds === 'object' ? prefs.expandedMacroIds : {};
+  });
 
   // State for expanded Level 2 (Categories)
-  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Record<string, boolean>>({});
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Record<string, boolean>>(() => {
+    const prefs = loadViewPrefs();
+    return prefs?.expandedCategoryIds && typeof prefs.expandedCategoryIds === 'object' ? prefs.expandedCategoryIds : {};
+  });
+
+  // Reload saved preferences when switching user/household
+  useEffect(() => {
+    const prefs = loadViewPrefs();
+    setTypeFilter(prefs?.typeFilter === 'income' || prefs?.typeFilter === 'expense' ? prefs.typeFilter : 'all');
+    setExpandedMacroIds(prefs?.expandedMacroIds && typeof prefs.expandedMacroIds === 'object' ? prefs.expandedMacroIds : {});
+    setExpandedCategoryIds(prefs?.expandedCategoryIds && typeof prefs.expandedCategoryIds === 'object' ? prefs.expandedCategoryIds : {});
+    setSavedOrderIds(Array.isArray(prefs?.macroOrderIds) ? prefs.macroOrderIds : null);
+  }, [viewPrefsKey]);
+
+  // Persist view preferences whenever user changes layout/filter/expand state
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined') return;
+      localStorage.setItem(
+        viewPrefsKey,
+        JSON.stringify({
+          typeFilter,
+          expandedMacroIds,
+          expandedCategoryIds,
+          macroOrderIds: savedOrderIds,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [viewPrefsKey, typeFilter, expandedMacroIds, expandedCategoryIds, savedOrderIds]);
 
   // Editing transaction state for Level 3 modal
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -126,10 +178,11 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
     }
   };
 
-  const orderedMacroGroups = optimisticOrderIds
+  const activeOrderIds = optimisticOrderIds || savedOrderIds;
+  const orderedMacroGroups = activeOrderIds
     ? [...macroGroups].sort((a, b) => {
-        const idxA = optimisticOrderIds.indexOf(a.id);
-        const idxB = optimisticOrderIds.indexOf(b.id);
+        const idxA = activeOrderIds.indexOf(a.id);
+        const idxB = activeOrderIds.indexOf(b.id);
         return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
       })
     : macroGroups;
@@ -145,6 +198,7 @@ export const DrillDownLedger: React.FC<DrillDownLedgerProps> = ({
       displayedSet.has(g.id) ? newDisplayedIds[ptr++] : g.id
     );
     setOptimisticOrderIds(fullOrderedIds);
+    setSavedOrderIds(fullOrderedIds);
     reorderMacroCategories(fullOrderedIds);
   };
 
