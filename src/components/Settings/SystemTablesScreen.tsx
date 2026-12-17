@@ -113,6 +113,9 @@ export const SystemTablesScreen: React.FC = () => {
   const [previewRows, setPreviewRows] = useState<any[] | null>(null);
   const [previewFileName, setPreviewFileName] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [loadedWorkbook, setLoadedWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [availableSheets, setAvailableSheets] = useState<string[]>([]);
+  const [selectedSheetName, setSelectedSheetName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const expenseCategories = categories.filter((c) => c.type === 'expense');
@@ -430,36 +433,15 @@ export const SystemTablesScreen: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  // File Upload Handler (Excel / CSV)
-  const handleFileUpload = async (file: File) => {
-    setUploadError(null);
-    setPreviewFileName(file.name);
-    setIsUploading(true);
+  // Normalize parsed rows based on active tab
+  const processRawRows = (rawData: any[]) => {
+    if (!rawData || rawData.length === 0) {
+      setUploadError(language === 'he' ? 'הקובץ ריק או שאינו מכיל שורות נתונים תקינות' : 'File is empty or contains no valid rows');
+      return;
+    }
 
-    try {
-      const isCsv = file.name.endsWith('.csv');
-      let rawData: any[] = [];
-
-      if (isCsv) {
-        const text = await file.text();
-        const parsed = Papa.parse(text, { header: true, skipEmptyLines: true });
-        rawData = parsed.data;
-      } else {
-        const buffer = await file.arrayBuffer();
-        const workbook = XLSX.read(buffer, { type: 'array' });
-        const firstSheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[firstSheetName];
-        rawData = XLSX.utils.sheet_to_json(worksheet);
-      }
-
-      if (!rawData || rawData.length === 0) {
-        setUploadError(language === 'he' ? 'הקובץ ריק או שאינו מכיל שורות נתונים תקינות' : 'File is empty or contains no valid rows');
-        setIsUploading(false);
-        return;
-      }
-
-      // Normalize based on active tab
-      if (activeSubTab === 'macros') {
+    // Normalize based on active tab
+    if (activeSubTab === 'macros') {
         const normalized = rawData.map((row: any, idx: number) => {
           const name = row['שם קבוצת על'] || row['שם קבוצה'] || row['שם'] || row['Name'] || Object.values(row)[0];
           const typeStr = String(row['סוג (הוצאה / הכנסה)'] || row['סוג'] || row['Type'] || 'expense').toLowerCase();
@@ -539,6 +521,51 @@ export const SystemTablesScreen: React.FC = () => {
 
         setPreviewRows(normalized);
       }
+  };
+
+  const loadExcelSheet = (wb: XLSX.WorkBook, sheetName: string) => {
+    setUploadError(null);
+    setPreviewRows(null);
+    const worksheet = wb.Sheets[sheetName];
+    if (!worksheet) {
+      setUploadError(language === 'he' ? `הלשונית "${sheetName}" לא נמצאה בקובץ` : `Sheet "${sheetName}" not found`);
+      return;
+    }
+    setSelectedSheetName(sheetName);
+    const rawData = XLSX.utils.sheet_to_json(worksheet);
+    processRawRows(rawData);
+  };
+
+  // File Upload Handler (Excel / CSV)
+  const handleFileUpload = async (file: File) => {
+    setUploadError(null);
+    setPreviewFileName(file.name);
+    setPreviewRows(null);
+    setLoadedWorkbook(null);
+    setAvailableSheets([]);
+    setSelectedSheetName(null);
+    setIsUploading(true);
+
+    try {
+      const isCsv = file.name.endsWith('.csv');
+
+      if (isCsv) {
+        const text = await file.text();
+        const parsed = Papa.parse(text, { header: true, skipEmptyLines: true });
+        processRawRows(parsed.data);
+      } else {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+          setUploadError(language === 'he' ? 'הקובץ אינו מכיל לשוניות' : 'Workbook contains no sheets');
+          return;
+        }
+        setLoadedWorkbook(workbook);
+        setAvailableSheets(workbook.SheetNames);
+        if (workbook.SheetNames.length === 1) {
+          loadExcelSheet(workbook, workbook.SheetNames[0]);
+        }
+      }
     } catch (err: any) {
       setUploadError(err.message || 'Error parsing file');
     } finally {
@@ -564,6 +591,9 @@ export const SystemTablesScreen: React.FC = () => {
 
     setPreviewRows(null);
     setPreviewFileName('');
+    setLoadedWorkbook(null);
+    setAvailableSheets([]);
+    setSelectedSheetName(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -1491,6 +1521,34 @@ CREATE POLICY "Users can delete payment mappings in their households"
             <span>טוען ומנתח קובץ נתונים...</span>
           </div>
         )}
+
+        {loadedWorkbook && availableSheets.length > 1 && (
+          <div style={styles.sheetPickerBox}>
+            <div style={styles.sheetPickerHeader}>
+              <Layers size={16} color="var(--primary)" />
+              <span style={styles.sheetPickerTitle}>
+                {language === 'he'
+                  ? `נמצאו ${availableSheets.length} לשוניות בקובץ (${previewFileName}) — בחר לשונית לטעינה:`
+                  : `Found ${availableSheets.length} sheets in (${previewFileName}) — select a sheet to load:`}
+              </span>
+            </div>
+            <div style={styles.sheetTabs}>
+              {availableSheets.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  style={{
+                    ...styles.sheetTab,
+                    ...(selectedSheetName === name ? styles.sheetTabActive : {}),
+                  }}
+                  onClick={() => loadExcelSheet(loadedWorkbook, name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Data Preview & Verification Modal */}
@@ -1512,6 +1570,9 @@ CREATE POLICY "Users can delete payment mappings in their households"
                 style={styles.cancelPreviewBtn}
                 onClick={() => {
                   setPreviewRows(null);
+                  setLoadedWorkbook(null);
+                  setAvailableSheets([]);
+                  setSelectedSheetName(null);
                   if (fileInputRef.current) fileInputRef.current.value = '';
                 }}
               >
@@ -3348,6 +3409,46 @@ const styles: { [key: string]: React.CSSProperties } = {
     fontSize: '0.8125rem',
     color: 'var(--primary)',
     fontWeight: '600',
+  },
+  sheetPickerBox: {
+    marginTop: '14px',
+    padding: '12px 16px',
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'var(--bg-surface-subtle)',
+    border: '1px solid var(--border-main)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+  },
+  sheetPickerHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  sheetPickerTitle: {
+    fontSize: '0.8125rem',
+    fontWeight: '700',
+    color: 'var(--text-primary)',
+  },
+  sheetTabs: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '8px',
+  },
+  sheetTab: {
+    padding: '6px 12px',
+    borderRadius: 'var(--radius-sm)',
+    border: '1px solid var(--border-main)',
+    backgroundColor: 'var(--bg-surface)',
+    color: 'var(--text-secondary)',
+    fontSize: '0.8125rem',
+    fontWeight: '600',
+    cursor: 'pointer',
+  },
+  sheetTabActive: {
+    backgroundColor: 'var(--primary)',
+    borderColor: 'var(--primary)',
+    color: '#FFFFFF',
   },
   previewContainer: {
     backgroundColor: 'var(--bg-surface)',

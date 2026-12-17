@@ -69,6 +69,9 @@ export const TranchesImportModal: React.FC<TranchesImportModalProps> = ({
   const [parsedRows, setParsedRows] = useState<ParsedTrancheRow[]>([]);
   const [targetAssetMap, setTargetAssetMap] = useState<Record<string, string>>({}); // symbol -> assetId or 'new_asset'
   const [isProcessing, setIsProcessing] = useState(false);
+  const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [sheetNames, setSheetNames] = useState<string[]>([]);
+  const [selectedSheetName, setSelectedSheetName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Reset all state to clean initial state
@@ -81,6 +84,9 @@ export const TranchesImportModal: React.FC<TranchesImportModalProps> = ({
     setParsedRows([]);
     setTargetAssetMap({});
     setIsProcessing(false);
+    setWorkbook(null);
+    setSheetNames([]);
+    setSelectedSheetName(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -366,29 +372,47 @@ export const TranchesImportModal: React.FC<TranchesImportModalProps> = ({
     setParsedRows(parsed);
   };
 
+  const loadExcelSheet = (wb: XLSX.WorkBook, sheetName: string) => {
+    setParseError(null);
+    setParsedRows([]);
+    const worksheet = wb.Sheets[sheetName];
+    if (!worksheet) {
+      setParseError(isHe ? `הלשונית "${sheetName}" לא נמצאה בקובץ` : `Sheet "${sheetName}" not found`);
+      return;
+    }
+    setSelectedSheetName(sheetName);
+    const rawData = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '' });
+    processRawData(rawData);
+  };
+
   // Handle File Upload (.xlsx, .xls, .csv)
   const handleFileUpload = async (file: File) => {
     setParseError(null);
     setFileName(file.name);
+    setWorkbook(null);
+    setSheetNames([]);
+    setSelectedSheetName(null);
     setIsProcessing(true);
 
     try {
       const isCsv = file.name.endsWith('.csv');
-      let rawData: Record<string, any>[] = [];
 
       if (isCsv) {
         const text = await file.text();
         const parsed = Papa.parse(text, { header: true, skipEmptyLines: 'greedy' });
-        rawData = parsed.data as Record<string, any>[];
+        processRawData(parsed.data as Record<string, any>[]);
       } else {
         const buffer = await file.arrayBuffer();
-        const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
-        const firstSheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[firstSheetName];
-        rawData = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+        const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+        if (!wb.SheetNames || wb.SheetNames.length === 0) {
+          throw new Error(isHe ? 'הקובץ אינו מכיל לשוניות' : 'Workbook contains no sheets');
+        }
+        setWorkbook(wb);
+        setSheetNames(wb.SheetNames);
+        if (wb.SheetNames.length === 1) {
+          loadExcelSheet(wb, wb.SheetNames[0]);
+        }
       }
-
-      processRawData(rawData);
     } catch (err: any) {
       console.error(err);
       setParseError(err.message || (isHe ? 'שגיאה בקריאת הקובץ' : 'Error reading file'));
@@ -872,6 +896,35 @@ export const TranchesImportModal: React.FC<TranchesImportModalProps> = ({
               </div>
             </div>
 
+            {/* Multi-Sheet Picker (when Excel has multiple sheets) */}
+            {workbook && sheetNames.length > 1 && (
+              <div style={styles.sheetPickerBox}>
+                <div style={styles.sheetPickerHeader}>
+                  <Layers size={16} color="#2563EB" />
+                  <span style={styles.sheetPickerTitle}>
+                    {isHe
+                      ? `נמצאו ${sheetNames.length} לשוניות בקובץ "${fileName}" — בחר איזו לשונית לטעון:`
+                      : `Found ${sheetNames.length} sheets in "${fileName}" — select a sheet to load:`}
+                  </span>
+                </div>
+                <div style={styles.sheetTabs}>
+                  {sheetNames.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      style={{
+                        ...styles.sheetTab,
+                        ...(selectedSheetName === name ? styles.sheetTabActive : {}),
+                      }}
+                      onClick={() => loadExcelSheet(workbook, name)}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Parse Error Notification */}
             {parseError && (
               <div style={styles.errorBanner}>
@@ -883,6 +936,33 @@ export const TranchesImportModal: React.FC<TranchesImportModalProps> = ({
         ) : (
           /* Step 2: Interactive Preview & Asset Mapping */
           <div>
+            {/* Multi-Sheet Switcher in Preview */}
+            {workbook && sheetNames.length > 1 && (
+              <div style={{ ...styles.sheetPickerBox, marginTop: 0, marginBottom: '16px' }}>
+                <div style={styles.sheetPickerHeader}>
+                  <Layers size={15} color="#2563EB" />
+                  <span style={styles.sheetPickerTitle}>
+                    {isHe ? `לשונית פעילה (${fileName}):` : `Active Sheet (${fileName}):`}
+                  </span>
+                </div>
+                <div style={styles.sheetTabs}>
+                  {sheetNames.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      style={{
+                        ...styles.sheetTab,
+                        ...(selectedSheetName === name ? styles.sheetTabActive : {}),
+                      }}
+                      onClick={() => loadExcelSheet(workbook, name)}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Top Stats Banner */}
             <div style={styles.previewStatsBanner}>
               <div style={styles.previewStatItem}>
@@ -1460,6 +1540,46 @@ const styles: Record<string, React.CSSProperties> = {
     gap: '8px',
     color: '#B91C1C',
     fontSize: '0.84rem',
+  },
+  sheetPickerBox: {
+    marginTop: '16px',
+    padding: '14px 16px',
+    backgroundColor: '#EFF6FF',
+    border: '1px solid #BFDBFE',
+    borderRadius: '14px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+  },
+  sheetPickerHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  sheetPickerTitle: {
+    fontSize: '0.85rem',
+    fontWeight: '700',
+    color: '#1E3A8A',
+  },
+  sheetTabs: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '8px',
+  },
+  sheetTab: {
+    padding: '7px 14px',
+    borderRadius: '8px',
+    border: '1px solid #93C5FD',
+    backgroundColor: '#FFFFFF',
+    color: '#1E40AF',
+    fontSize: '0.8125rem',
+    fontWeight: '600',
+    cursor: 'pointer',
+  },
+  sheetTabActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+    color: '#FFFFFF',
   },
   previewStatsBanner: {
     display: 'flex',
