@@ -78,9 +78,12 @@ async function parseExcelFile(file: File, fileType: 'xlsx' | 'xls'): Promise<Par
   }
 
   const sheets: ParsedSheet[] = [];
+  let firstVisibleSheetName: string | null = null;
 
-  for (const sheetName of workbook.SheetNames) {
+  for (let sIdx = 0; sIdx < workbook.SheetNames.length; sIdx++) {
+    const sheetName = workbook.SheetNames[sIdx];
     const worksheet = workbook.Sheets[sheetName];
+    const isHidden = Boolean(workbook.Workbook?.Sheets?.[sIdx]?.Hidden);
     // Convert worksheet to 2D array matrix (keep blankrows: true so raw & formatted grids stay aligned)
     const fullRawGrid: any[][] = XLSX.utils.sheet_to_json(worksheet, {
       header: 1,
@@ -111,6 +114,9 @@ async function parseExcelFile(file: File, fileType: 'xlsx' | 'xls'): Promise<Par
       const detectedHeaderIndex = detectHeaderRowIndex(rawGrid);
       const sheet = buildSheetFromGrid(sheetName, rawGrid, detectedHeaderIndex, formattedGrid);
       sheets.push(sheet);
+      if (!isHidden && !firstVisibleSheetName) {
+        firstVisibleSheetName = sheetName;
+      }
     }
   }
 
@@ -123,7 +129,7 @@ async function parseExcelFile(file: File, fileType: 'xlsx' | 'xls'): Promise<Par
     fileSize: file.size,
     fileType,
     sheets,
-    activeSheetName: sheets[0].name,
+    activeSheetName: firstVisibleSheetName || sheets[0].name,
   };
 }
 
@@ -149,12 +155,31 @@ export function buildSheetFromGrid(
   }
 
   const rawHeaders = rawGrid[headerRowIndex] || [];
+  const dataGrid = rawGrid.slice(headerRowIndex + 1);
+  const formattedDataGrid = formattedGrid ? formattedGrid.slice(headerRowIndex + 1) : undefined;
+
+  // Determine which column indices actually have a header or at least one non-empty data cell
+  const maxColCount = Math.max(
+    rawHeaders.length,
+    ...dataGrid.map((r) => (Array.isArray(r) ? r.length : 0))
+  );
+  const activeColIndices: number[] = [];
+  for (let colIdx = 0; colIdx < maxColCount; colIdx++) {
+    const hasHeader = String(rawHeaders[colIdx] ?? '').trim() !== '';
+    const hasData = dataGrid.some(
+      (r) => Array.isArray(r) && r[colIdx] !== '' && r[colIdx] !== null && r[colIdx] !== undefined
+    );
+    if (hasHeader || hasData) {
+      activeColIndices.push(colIdx);
+    }
+  }
+
   const headerCounts: Record<string, number> = {};
 
-  // Clean & deduplicate header names
-  const headers = rawHeaders.map((h, i) => {
-    let clean = String(h ?? '').trim();
-    if (!clean) clean = `Column_${i + 1}`;
+  // Clean & deduplicate header names for active columns only
+  const headers = activeColIndices.map((colIdx) => {
+    let clean = String(rawHeaders[colIdx] ?? '').trim();
+    if (!clean) clean = `Column_${colIdx + 1}`;
     if (headerCounts[clean]) {
       headerCounts[clean]++;
       clean = `${clean}_${headerCounts[clean]}`;
@@ -164,8 +189,6 @@ export function buildSheetFromGrid(
     return clean;
   });
 
-  const dataGrid = rawGrid.slice(headerRowIndex + 1);
-  const formattedDataGrid = formattedGrid ? formattedGrid.slice(headerRowIndex + 1) : undefined;
   const rows: Record<string, any>[] = [];
   const formattedRows: Record<string, string>[] = [];
 
@@ -178,7 +201,8 @@ export function buildSheetFromGrid(
     const rowObj: Record<string, any> = {};
     const fmtRowObj: Record<string, string> = {};
     const fmtArr = formattedDataGrid?.[rIdx];
-    headers.forEach((header, colIndex) => {
+    headers.forEach((header, idx) => {
+      const colIndex = activeColIndices[idx];
       rowObj[header] = rowArr[colIndex] ?? '';
       fmtRowObj[header] = fmtArr ? String(fmtArr[colIndex] ?? '') : String(rowArr[colIndex] ?? '');
     });
